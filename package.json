@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "concurrently \"node --watch server/index.js\" \"vite\"",
     "build": "vite build",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "mcp": "node server/mcp-server.js"
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^4.21.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.4.1",
