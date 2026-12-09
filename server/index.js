@@ -9,6 +9,19 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const dbPath = path.join(rootDir, 'app.db');
 
+// Tempo de vida da sessão: vale para o cookie e para a checagem no servidor.
+const SESSION_TTL_SECONDS = 24 * 60 * 60;
+const SESSION_TTL_MODIFIER = `-${SESSION_TTL_SECONDS} seconds`;
+
+// Secure só faz sentido quando o app é servido por HTTPS. Em HTTP local (demo)
+// o navegador descartaria o cookie, então é habilitado em produção.
+// Pode ser forçado/desligado com COOKIE_SECURE=true|false.
+function isCookieSecure() {
+  if (process.env.COOKIE_SECURE === 'true') return true;
+  if (process.env.COOKIE_SECURE === 'false') return false;
+  return process.env.NODE_ENV === 'production';
+}
+
 const db = new DatabaseSync(dbPath);
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -52,6 +65,14 @@ if (seed.count === 0) {
 const app = express();
 app.use(express.json());
 
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function parseCookies(req) {
   const header = req.headers.cookie || '';
   return Object.fromEntries(
@@ -61,32 +82,56 @@ function parseCookies(req) {
       .filter(Boolean)
       .map((p) => {
         const idx = p.indexOf('=');
-        if (idx === -1) return [p, ''];
-        return [decodeURIComponent(p.slice(0, idx)), decodeURIComponent(p.slice(idx + 1))];
+        if (idx === -1) return [safeDecode(p), ''];
+        return [safeDecode(p.slice(0, idx)), safeDecode(p.slice(idx + 1))];
       })
   );
+}
+
+let lastPurgeAt = 0;
+
+// Apaga sessões vencidas. Roda no máximo uma vez por minuto por processo.
+function purgeExpiredSessions(force = false) {
+  const now = Date.now();
+  if (!force && now - lastPurgeAt < 60_000) return;
+  lastPurgeAt = now;
+  db.prepare("DELETE FROM sessions WHERE created_at <= datetime('now', ?)").run(SESSION_TTL_MODIFIER);
 }
 
 function getSessionUser(req) {
   const cookies = parseCookies(req);
   const token = cookies.session;
   if (!token) return null;
+  purgeExpiredSessions();
   const row = db
     .prepare(
-      `SELECT sessions.token, users.id, users.username, users.name
+      `SELECT sessions.token, users.id, users.username, users.name,
+              sessions.created_at <= datetime('now', ?) AS expired
        FROM sessions JOIN users ON users.id = sessions.user_id
        WHERE sessions.token = ?`
     )
-    .get(token);
-  return row || null;
+    .get(SESSION_TTL_MODIFIER, token);
+  if (!row) return null;
+  if (row.expired) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    return null;
+  }
+  return row;
+}
+
+function sessionCookieFlags() {
+  return `HttpOnly; Path=/; SameSite=Lax${isCookieSecure() ? '; Secure' : ''}`;
 }
 
 function setSessionCookie(res, token) {
-  res.setHeader('Set-Cookie', `session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400`);
+  res.setHeader(
+    'Set-Cookie',
+    `session=${encodeURIComponent(token)}; ${sessionCookieFlags()}; Max-Age=${SESSION_TTL_SECONDS}`
+  );
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', 'session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+  res.setHeader('Set-Cookie', `session=; ${sessionCookieFlags()}; Max-Age=0`);
 }
 
 app.post('/api/login', (req, res) => {
@@ -100,6 +145,7 @@ app.post('/api/login', (req, res) => {
   if (!user || !verifyPassword(String(password), user.password)) {
     return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
   }
+  purgeExpiredSessions();
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(token, user.id);
   setSessionCookie(res, token);
@@ -127,6 +173,15 @@ app.use(express.static(distPath));
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api')) return res.status(404).json({ error: 'Not found' });
   return res.sendFile(path.join(distPath, 'index.html'));
+});
+
+// Handler final: nunca devolve stack trace nem HTML de erro.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+  if (status >= 500) console.error(`[erro] ${req.method} ${req.path}:`, err.message);
+  const message = status === 500 ? 'Erro interno.' : err.message || 'Requisição inválida.';
+  return res.status(status).json({ error: message });
 });
 
 const port = process.env.PORT || 3000;
