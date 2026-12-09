@@ -1,4 +1,5 @@
 ﻿import { useEffect, useState } from 'react';
+import TaskManager from './TaskManager.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -7,6 +8,7 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [screen, setScreen] = useState('home'); // home | tasks
 
   useEffect(() => {
     fetch('/api/me', { credentials: 'same-origin' })
@@ -38,6 +40,7 @@ export default function App() {
       }
       setUser(data.user);
       setPassword('');
+      setScreen('home');
     } catch {
       setError('Não foi possível conectar ao servidor.');
     } finally {
@@ -51,17 +54,21 @@ export default function App() {
     setUsername('');
     setPassword('');
     setError('');
+    setScreen('home');
   }
 
   if (loading) {
     return (
       <div className="page">
-        <div className="card"><p>Carregando...</p></div>
+        <div className="card"><p role="status">Carregando...</p></div>
       </div>
     );
   }
 
   if (user) {
+    if (screen === 'tasks') {
+      return <TaskManager user={user} onBack={() => setScreen('home')} />;
+    }
     return (
       <div className="page">
         <div className="card">
@@ -72,6 +79,7 @@ export default function App() {
             <div><span className="label">Usuário</span><span>{user.username}</span></div>
             <div><span className="label">Nome</span><span>{user.name}</span></div>
           </div>
+          <button className="btn primary" onClick={() => setScreen('tasks')}>Abrir gestor de tarefas</button>
           <button className="btn secondary" onClick={handleLogout}>Sair</button>
         </div>
       </div>
@@ -94,6 +102,7 @@ export default function App() {
               placeholder="admin"
               autoComplete="username"
               required
+              autoFocus
             />
           </label>
           <label>
