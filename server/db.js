@@ -14,7 +14,13 @@ export const SESSION_TTL_SECONDS = 24 * 60 * 60;
 export const SESSION_TTL_MODIFIER = `-${SESSION_TTL_SECONDS} seconds`;
 
 export const db = new DatabaseSync(dbPath);
+// foreign_keys: integridade das FKs.
+// busy_timeout: espera até 5s quando o outro processo (HTTP ou MCP) estiver
+// escrevendo, em vez de falhar na hora com "database is locked".
+// journal_mode=WAL: permite leituras e uma escrita simultâneas entre processos.
 db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA busy_timeout = 5000;');
+db.exec('PRAGMA journal_mode = WAL;');
 
 // Schema idempotente. As tabelas de usuário/sessão são as mesmas da versão 1;
 // as demais são aditivas (nenhuma coluna existente é alterada).

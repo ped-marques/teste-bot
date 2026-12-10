@@ -24,6 +24,8 @@ import {
 // Servidor MCP local (stdio) do gestor de tarefas. Acessa o mesmo app.db
 // diretamente, sem depender do servidor HTTP. Roda em ambiente confiável:
 // não exige login (uso via OpenBot na mesma máquina).
+// A conexão é criada por server/db.js (importada por task-service.js), que já
+// aplica PRAGMA busy_timeout e journal_mode=WAL para convivência com o servidor HTTP.
 
 const server = new McpServer(
   { name: 'teste-bot-task-manager', version: '1.0.0' },

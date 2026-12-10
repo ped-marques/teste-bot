@@ -160,4 +160,11 @@ Depois de conectado, as ferramentas aparecem com os nomes acima. Para conferir r
 - O cookie recebe `Secure` quando `NODE_ENV=production` (ou `COOKIE_SECURE=true`). Em HTTP local o `Secure` fica desligado de propósito, senão o navegador descarta o cookie; em produção o app deve estar atrás de HTTPS.
 - Cookie malformado é tratado como "sem sessão" (401 em `/api/me`, no-op em `/api/logout`), sem erro 500 nem stack trace na resposta.
 - Todas as consultas usam SQL parametrizado.
+- O banco abre com `busy_timeout=5000` e `journal_mode=WAL`, para permitir uso simultâneo do servidor HTTP e do MCP sem erro de "database is locked".
 - Para uso real: servir atrás de HTTPS, adicionar rate limit no login, CSP e backup do `app.db`.
+
+### Sobre o MCP (acesso local)
+- O MCP é acesso local completo às tabelas de tarefas, sem autenticação. Isso é esperado neste projeto (uso na mesma máquina, por um agente confiável).
+- `log_timesheet` aceita o campo `user` com valor arbitrário e usa `mcp` como padrão. Não há amarração com a sessão do app web.
+- Qualquer cliente MCP conectado ao servidor pode ler, criar, alterar e apagar todos os dados das tabelas de tarefas. Não exponha este processo para fora da máquina.
+- O MCP não expõe login nem o hash de senha dos usuários; ele acessa apenas o domínio de tarefas.
