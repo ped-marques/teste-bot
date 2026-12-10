@@ -10,6 +10,13 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [screen, setScreen] = useState('home'); // home | tasks
 
+  function handleSessionExpired() {
+    setUser(null);
+    setScreen('home');
+    setPassword('');
+    setError('Sua sessão expirou. Faça login novamente.');
+  }
+
   useEffect(() => {
     fetch('/api/me', { credentials: 'same-origin' })
       .then(async (r) => {
@@ -49,7 +56,7 @@ export default function App() {
   }
 
   async function handleLogout() {
-    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
     setUser(null);
     setUsername('');
     setPassword('');
@@ -67,7 +74,7 @@ export default function App() {
 
   if (user) {
     if (screen === 'tasks') {
-      return <TaskManager user={user} onBack={() => setScreen('home')} />;
+      return <TaskManager user={user} onBack={() => setScreen('home')} onSessionExpired={handleSessionExpired} />;
     }
     return (
       <div className="page">

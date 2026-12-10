@@ -7,6 +7,14 @@ const STATUS_LABEL = {
   todo: 'A fazer',
 };
 
+function todayLocal() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function StatusBadge({ status }) {
   return <span className={`status status-${status}`}>{STATUS_LABEL[status] || status}</span>;
 }
@@ -21,14 +29,14 @@ function InlineError({ message }) {
 }
 
 function Loading() {
-  return <p className="muted">Carregando...</p>;
+  return <p className="muted" role="status">Carregando...</p>;
 }
 
 function Empty({ text }) {
   return <p className="muted">{text}</p>;
 }
 
-export default function TaskManager({ user, onBack }) {
+export default function TaskManager({ user, onBack, onSessionExpired }) {
   const [view, setView] = useState({ name: 'projects' }); // projects | project | task
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -47,19 +55,23 @@ export default function TaskManager({ user, onBack }) {
   const [tsLoading, setTsLoading] = useState(false);
   const [tsError, setTsError] = useState('');
 
+  function handleError(e, setErr) {
+    if (e?.status === 401) { onSessionExpired?.(); return; }
+    setErr(e.message || 'Erro inesperado.');
+  }
+
   async function loadProjects() {
     setLoading(true); setError('');
     try { setProjects(await api.listProjects()); }
-    catch (e) { setError(e.message); }
+    catch (e) { handleError(e, setError); }
     finally { setLoading(false); }
   }
 
   useEffect(() => { loadProjects(); }, []);
 
-  async function openProject(p) {
-    setProject(p);
-    setView({ name: 'project' });
-    setDetailLoading(true); setDetailError('');
+  async function loadProjectDetail(p, { silent = false } = {}) {
+    if (!silent) setDetailLoading(true);
+    setDetailError('');
     try {
       const [dels, tasks] = await Promise.all([
         api.listDeliverables(p.id),
@@ -68,12 +80,18 @@ export default function TaskManager({ user, onBack }) {
       setDeliverables(dels);
       // tarefas do projeto que não pertencem a nenhum entregável
       setProjectTasks(tasks.filter(t => !t.deliverable_id));
-    } catch (e) { setDetailError(e.message); }
-    finally { setDetailLoading(false); }
+    } catch (e) { handleError(e, setDetailError); }
+    finally { if (!silent) setDetailLoading(false); }
+  }
+
+  async function openProject(p) {
+    setProject(p);
+    setView({ name: 'project' });
+    await loadProjectDetail(p);
   }
 
   async function refreshProject() {
-    if (project) await openProject(project);
+    if (project) await loadProjectDetail(project, { silent: true });
   }
 
   async function openTask(t) {
@@ -81,7 +99,7 @@ export default function TaskManager({ user, onBack }) {
     setView({ name: 'task' });
     setTsLoading(true); setTsError('');
     try { setTimesheets(await api.listTimesheets(t.id)); }
-    catch (e) { setTsError(e.message); }
+    catch (e) { handleError(e, setTsError); }
     finally { setTsLoading(false); }
   }
 
@@ -89,7 +107,7 @@ export default function TaskManager({ user, onBack }) {
     if (!task) return;
     setTsLoading(true); setTsError('');
     try { setTimesheets(await api.listTimesheets(task.id)); }
-    catch (e) { setTsError(e.message); }
+    catch (e) { handleError(e, setTsError); }
     finally { setTsLoading(false); }
   }
 
@@ -104,14 +122,14 @@ export default function TaskManager({ user, onBack }) {
       await api.createProject({ name: pName, description: pDesc, status: 'active' });
       setPName(''); setPDesc('');
       await loadProjects();
-    } catch (e) { setError(e.message); }
+    } catch (e) { handleError(e, setError); }
     finally { setPSaving(false); }
   }
 
   async function deleteProject(id) {
     if (!confirm('Remover este projeto?')) return;
     try { await api.deleteProject(id); await loadProjects(); }
-    catch (e) { setError(e.message); }
+    catch (e) { handleError(e, setError); }
   }
 
   // --- Deliverable create ---
@@ -126,14 +144,14 @@ export default function TaskManager({ user, onBack }) {
       await api.createDeliverable({ project_id: project.id, name: dName, description: dDesc, due_date: dDue || null, status: 'pending' });
       setDName(''); setDDesc(''); setDDue('');
       await refreshProject();
-    } catch (e) { setDetailError(e.message); }
+    } catch (e) { handleError(e, setDetailError); }
     finally { setDSaving(false); }
   }
 
   async function deleteDeliverable(id) {
     if (!confirm('Remover este entregável?')) return;
     try { await api.deleteDeliverable(id); await refreshProject(); }
-    catch (e) { setDetailError(e.message); }
+    catch (e) { handleError(e, setDetailError); }
   }
 
   // --- Task create (project-level or deliverable-level) ---
@@ -154,23 +172,23 @@ export default function TaskManager({ user, onBack }) {
       });
       setTTitle(''); setTDesc(''); setTAssignee(''); setTDue(''); setTDeliverable('');
       await refreshProject();
-    } catch (e) { setDetailError(e.message); }
+    } catch (e) { handleError(e, setDetailError); }
     finally { setTSaving(false); }
   }
 
   async function updateTaskStatus(t, status) {
     try { await api.updateTask(t.id, { ...t, status }); await refreshProject(); }
-    catch (e) { setDetailError(e.message); }
+    catch (e) { handleError(e, setDetailError); }
   }
 
   async function deleteTask(id) {
     if (!confirm('Remover esta tarefa?')) return;
     try { await api.deleteTask(id); await refreshProject(); }
-    catch (e) { setDetailError(e.message); }
+    catch (e) { handleError(e, setDetailError); }
   }
 
   // --- Timesheet create ---
-  const [tsDate, setTsDate] = useState(() => new Date().toISOString().slice(0,10));
+  const [tsDate, setTsDate] = useState(todayLocal);
   const [tsHours, setTsHours] = useState('');
   const [tsNotes, setTsNotes] = useState('');
   const [tsSaving, setTsSaving] = useState(false);
@@ -181,14 +199,14 @@ export default function TaskManager({ user, onBack }) {
       await api.createTimesheet({ task_id: task.id, user: user?.name || user?.username || '', date: tsDate, hours: Number(tsHours), notes: tsNotes });
       setTsHours(''); setTsNotes('');
       await refreshTimesheets();
-    } catch (e) { setTsError(e.message); }
+    } catch (e) { handleError(e, setTsError); }
     finally { setTsSaving(false); }
   }
 
   async function deleteTimesheet(id) {
     if (!confirm('Remover este apontamento?')) return;
     try { await api.deleteTimesheet(id); await refreshTimesheets(); }
-    catch (e) { setTsError(e.message); }
+    catch (e) { handleError(e, setTsError); }
   }
 
   function goBack() {
@@ -275,7 +293,7 @@ export default function TaskManager({ user, onBack }) {
                           <button className="btn danger small" onClick={() => deleteDeliverable(d.id)}>Remover</button>
                         </div>
                       </div>
-                      <DeliverableTasks deliverable={d} projectId={project.id} onOpenTask={openTask} onChanged={refreshProject} onError={setDetailError} />
+                      <DeliverableTasks deliverable={d} projectId={project.id} onOpenTask={openTask} onChanged={refreshProject} onError={setDetailError} onSessionExpired={onSessionExpired} />
                     </li>
                   ))}
                 </ul>
@@ -397,7 +415,7 @@ function TaskList({ tasks, onOpen, onStatus, onDelete }) {
   );
 }
 
-function DeliverableTasks({ deliverable, projectId, onOpenTask, onChanged, onError }) {
+function DeliverableTasks({ deliverable, projectId, onOpenTask, onChanged, onError, onSessionExpired }) {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -405,10 +423,15 @@ function DeliverableTasks({ deliverable, projectId, onOpenTask, onChanged, onErr
   const [assignee, setAssignee] = useState('');
   const [saving, setSaving] = useState(false);
 
+  function handleError(e) {
+    if (e?.status === 401) { onSessionExpired?.(); return; }
+    onError(e.message || 'Erro inesperado.');
+  }
+
   async function load() {
     setLoading(true);
     try { setTasks(await api.listTasks({ deliverableId: deliverable.id })); }
-    catch (e) { onError(e.message); }
+    catch (e) { handleError(e); }
     finally { setLoading(false); }
   }
 
@@ -422,18 +445,18 @@ function DeliverableTasks({ deliverable, projectId, onOpenTask, onChanged, onErr
       setTitle(''); setAssignee('');
       await load();
       onChanged();
-    } catch (e) { onError(e.message); }
+    } catch (e) { handleError(e); }
     finally { setSaving(false); }
   }
 
   async function setStatus(t, status) {
     try { await api.updateTask(t.id, { ...t, status }); await load(); }
-    catch (e) { onError(e.message); }
+    catch (e) { handleError(e); }
   }
   async function remove(id) {
     if (!confirm('Remover esta tarefa?')) return;
     try { await api.deleteTask(id); await load(); onChanged(); }
-    catch (e) { onError(e.message); }
+    catch (e) { handleError(e); }
   }
 
   return (

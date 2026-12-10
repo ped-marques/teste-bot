@@ -1,5 +1,13 @@
 ﻿const BASE = '';
 
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function req(path, options = {}) {
   const r = await fetch(BASE + path, {
     credentials: 'same-origin',
@@ -7,7 +15,7 @@ async function req(path, options = {}) {
     ...options,
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `Erro ${r.status}`);
+  if (!r.ok) throw new ApiError(r.status, data.error || `Erro ${r.status}`);
   return data;
 }
 
